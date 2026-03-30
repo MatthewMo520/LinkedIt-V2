@@ -9,6 +9,10 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from flask import request  
 import json
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Scroll to bottom of page
 def scroll_to_bottom(driver):
@@ -41,7 +45,7 @@ def linkedin_search():
     chrome_options.add_argument('--disable-blink-features=AutomationControlled')
     chrome_options.add_experimental_option('excludeSwitches', ['enable-automation'])
     chrome_options.add_experimental_option('useAutomationExtension', False)
-    chrome_options.add_argument('--headless=new')  # Run in background
+    # chrome_options.add_argument('--headless=new')  # Uncomment for production
 
     driver = webdriver.Chrome(options=chrome_options)
     wait = WebDriverWait(driver, 10)
@@ -52,32 +56,40 @@ def linkedin_search():
     try:
         # Fill in username field
         username = wait.until(EC.presence_of_element_located((By.ID, "username")))
-        username.send_keys("username")
-        
+        username.send_keys(os.getenv("LINKEDIN_EMAIL"))
+
         # Fill in password field
         password = driver.find_element(By.ID, 'password')
-        password.send_keys('passwor')
+        password.send_keys(os.getenv("LINKEDIN_PASSWORD"))
         
         # Click submit button
         sign_in_button = driver.find_element(By.XPATH, '//* [@type="submit"]')
         sign_in_button.click()
 
         # Wait for login to complete and search bar to be visible
-        search_field = wait.until(
-            EC.presence_of_element_located((By.XPATH, '//*[@id="global-nav-typeahead"]/input'))
-        )
+        time.sleep(1)  # Give LinkedIn time to fully load after login
+        search_field = None
+        for selector in [
+            (By.CSS_SELECTOR, "input.search-global-typeahead__input"),
+            (By.XPATH, '//*[@id="global-nav-typeahead"]/input'),
+            (By.CSS_SELECTOR, "input[placeholder*='Search']"),
+            (By.CSS_SELECTOR, "input[aria-label*='Search']"),
+        ]:
+            try:
+                search_field = wait.until(EC.presence_of_element_located(selector))
+                print(f"Found search bar with: {selector}")
+                break
+            except:
+                continue
+        if not search_field:
+            raise Exception("Could not find search bar")
 
-        # Search for job title and company
-        search_field.send_keys(search_query)
-        search_field.send_keys(Keys.RETURN)
-
-        # Get 'People' tab
-        people_filter = wait.until(
-            EC.element_to_be_clickable(
-                (By.XPATH, "//div[contains(@class, 'search-reusables__filters-bar')]//ul//button[text()='People']")
-            )
-        )
-        people_filter.click()
+        # Navigate directly to People search results
+        from urllib.parse import quote
+        encoded_query = quote(search_query)
+        driver.get(f"https://www.linkedin.com/search/results/people/?keywords={encoded_query}")
+        print(f"Navigated to People search for: {search_query}")
+        time.sleep(2)
         
         # Create a dictionary with metadata and results
         search_results = {
@@ -195,6 +207,7 @@ def linkedin_search():
         return jsonify(search_results)
 
     except Exception as e:
+        print(f"FATAL ERROR: {str(e)}")
         return jsonify({'error': str(e)}), 500
 
     finally:
